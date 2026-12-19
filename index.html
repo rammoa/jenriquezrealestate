@@ -412,8 +412,17 @@ p{margin:0}
 .fld:focus-within label{color:var(--gold)}
 .form-foot{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-top:24px}
 .form-note{font-size:10.5px;letter-spacing:.1em;color:var(--muted);max-width:34ch;line-height:1.7}
-.sent{grid-column:1/-1;margin-top:16px;border:1px solid var(--gold);background:var(--gold-soft);
-  padding:14px 16px;font-size:13px;color:var(--gold)}
+.form-stat{grid-column:1/-1}
+.sent{margin-top:16px;border:1px solid var(--gold);background:var(--gold-soft);
+  padding:14px 16px;font-size:13px;line-height:1.6;color:var(--gold)}
+.sent.err{border-color:var(--muted);background:none;color:var(--ink-2)}
+/* off-screen, not display:none -- some bots skip inputs they can't see */
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+#leadBtn[aria-busy="true"]{opacity:.6;pointer-events:none}
+#leadBtn[aria-busy="true"] .btn-a{animation:btnPulse 1s ease-in-out infinite}
+@keyframes btnPulse{0%,100%{opacity:.3}50%{opacity:1}}
+.fld.bad{border-bottom-color:var(--gold)}
+.fld.bad label{color:var(--gold)}
 .cta{position:relative;overflow:hidden;background:var(--bg-2);border:1px solid var(--line-2)}
 :root[data-theme="dark"] .cta,:root:not([data-theme="light"]) .cta{background:#0A0A0A}
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]) .cta{background:var(--bg-2)}}
@@ -851,11 +860,18 @@ html{scroll-behavior:smooth;scroll-padding-top:calc(var(--navh) + 12px)}
           <label for="f-msg" data-en="Anything else" data-es="Algo m&aacute;s">Anything else</label>
           <textarea id="f-msg" name="message" rows="2" data-en-ph="Timeline, neighborhoods, questions&hellip;" data-es-ph="Tiempos, colonias, preguntas&hellip;" placeholder="Timeline, neighborhoods, questions&hellip;"></textarea>
         </div>
-        <div class="form-foot">
-          <button class="btn" type="submit"><span data-en="Send it" data-es="Enviar">Send it</span> &rarr;</button>
-          <span class="form-note" data-en="Preview build &mdash; no message is actually sent yet." data-es="Versi&oacute;n de muestra &mdash; todav&iacute;a no se env&iacute;a ning&uacute;n mensaje.">Preview build &mdash; no message is actually sent yet.</span>
+        <div class="hp" aria-hidden="true">
+          <label for="f-co">Company</label>
+          <input id="f-co" name="_honey" type="text" tabindex="-1" autocomplete="off">
         </div>
-        <div class="sent" id="sentMsg" hidden data-en="Received. On the live site this lands in Jaime&rsquo;s inbox and phone at once." data-es="Recibido. En el sitio final esto llega al correo y al tel&eacute;fono de Jaime al instante.">Received. On the live site this lands in Jaime&rsquo;s inbox and phone at once.</div>
+        <div class="form-foot">
+          <button class="btn" id="leadBtn" type="submit"><span class="btn-t" data-en="Send it" data-es="Enviar">Send it</span> <span class="btn-a">&rarr;</span></button>
+          <span class="form-note" data-en="Goes straight to Jaime. No lists, no spam." data-es="Va directo a Jaime. Sin listas, sin spam.">Goes straight to Jaime. No lists, no spam.</span>
+        </div>
+        <div class="form-stat" role="status" aria-live="polite">
+          <div class="sent" id="sentMsg" hidden data-en="Got it &mdash; thanks. Jaime will get back to you within one business day." data-es="Recibido, gracias. Jaime te responder&aacute; dentro de un d&iacute;a h&aacute;bil.">Got it &mdash; thanks. Jaime will get back to you within one business day.</div>
+          <div class="sent err" id="failMsg" hidden data-en="That didn&rsquo;t go through. Text Jaime at (469) 438-9842 and he&rsquo;ll pick it up from there." data-es="No se pudo enviar. Escr&iacute;bele a Jaime al (469) 438-9842 y lo atiende desde ah&iacute;.">That didn&rsquo;t go through. Text Jaime at (469) 438-9842 and he&rsquo;ll pick it up from there.</div>
+        </div>
       </form>
     </div>
 
@@ -1125,15 +1141,102 @@ html{scroll-behavior:smooth;scroll-padding-top:calc(var(--navh) + 12px)}
   }
 
   /* ---- form ---- */
-  var form = document.getElementById("leadForm"), sent = document.getElementById("sentMsg");
-  if(form && sent){
+  /* ---- lead form ----
+     A static site can't send mail, so this POSTs to a relay that forwards to
+     Jaime. One constant to change if we ever move relays. While it is empty the
+     form shows the fallback instead of claiming success: a lead who thinks the
+     message went through when it didn't is worse than having no form at all. */
+  var LEAD_ENDPOINT = "https://formsubmit.co/ajax/jenriquez.realestate@gmail.com";
+
+  var form = document.getElementById("leadForm"),
+      sent = document.getElementById("sentMsg"),
+      fail = document.getElementById("failMsg"),
+      leadBtn = document.getElementById("leadBtn");
+
+  if(form && sent && fail && leadBtn){
+    var btnText = leadBtn.querySelector(".btn-t"), busy = false;
+
+    function lang(){ return root.getAttribute("lang") === "es" ? "es" : "en"; }
+    function mark(el, bad){
+      var f = el.parentNode;
+      while(f && String(f.className).indexOf("fld") < 0) f = f.parentNode;
+      if(f) f.className = bad ? (f.className + " bad") : f.className.replace(/\s*\bbad\b/g, "");
+    }
+    function show(el){
+      sent.hidden = true; fail.hidden = true;
+      el.hidden = false;
+      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
+    }
+    function setBusy(on){
+      busy = on;
+      leadBtn.setAttribute("aria-busy", String(on));
+      leadBtn.disabled = on;
+      if(!btnText) return;
+      btnText.textContent = on
+        ? (lang() === "es" ? "Enviando" : "Sending")
+        : (btnText.getAttribute("data-" + lang()) || "Send it");
+    }
+
     form.addEventListener("submit", function(ev){
       ev.preventDefault();
-      var name = form.querySelector("#f-name"), email = form.querySelector("#f-email");
-      if(!name.value.trim()){ name.focus(); return; }
-      if(!email.value.trim() || email.value.indexOf("@") < 1){ email.focus(); return; }
-      sent.hidden = false;
-      sent.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
+      if(busy) return;
+
+      var name   = form.querySelector("#f-name"),
+          email  = form.querySelector("#f-email"),
+          phone  = form.querySelector("#f-phone"),
+          intent = form.querySelector("#f-intent"),
+          msg    = form.querySelector("#f-msg"),
+          trap   = form.querySelector("[name='_honey']");
+
+      mark(name,false); mark(email,false);
+      if(!name.value.trim()){ mark(name,true); name.focus(); return; }
+      /* deliberately loose -- a regex that rejects one real address costs a lead */
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim())){ mark(email,true); email.focus(); return; }
+      if(trap && trap.value){ show(sent); return; }   /* bot filled the trap: swallow it */
+
+      if(!LEAD_ENDPOINT){ show(fail); return; }
+
+      var L = lang();
+      var payload = {
+        name: name.value.trim(),
+        email: email.value.trim(),
+        phone: phone.value.trim() || "\u2014",
+        /* the label the visitor actually read, not the option value */
+        looking_to: intent.options[intent.selectedIndex].textContent.trim(),
+        message: msg.value.trim() || "\u2014",
+        language: L === "es" ? "Spanish" : "English",
+        _subject: "New lead from jenriquezrealestate.com \u2014 " + name.value.trim(),
+        _template: "table",
+        _captcha: "false"
+      };
+
+      setBusy(true);
+      /* never leave the button spinning on a dead network */
+      var ctl = ("AbortController" in window) ? new AbortController() : null;
+      var killer = setTimeout(function(){ if(ctl) ctl.abort(); }, 15000);
+
+      fetch(LEAD_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(payload),
+        signal: ctl ? ctl.signal : undefined
+      }).then(function(res){
+        return res.json().catch(function(){ return {}; })
+          .then(function(data){ return { ok: res.ok, data: data }; });
+      }).then(function(r){
+        clearTimeout(killer); setBusy(false);
+        /* the relay answers 200 with {"success":"true"}; a 200 carrying a failure
+           body is still a failure, so check both */
+        var good = r.ok && String(r.data.success) !== "false";
+        if(good){
+          show(sent);
+          form.reset();
+          leadBtn.disabled = true;
+          if(btnText) btnText.textContent = L === "es" ? "Enviado" : "Sent";
+        } else { show(fail); }
+      }).catch(function(){
+        clearTimeout(killer); setBusy(false); show(fail);
+      });
     });
   }
 })();
